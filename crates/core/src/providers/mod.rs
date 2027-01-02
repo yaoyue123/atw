@@ -4,7 +4,7 @@
 //! - 实时行情：腾讯 qt.gtimg.cn（含五档盘口）→ 东方财富 push2 ulist → 新浪 hq.sinajs.cn
 //! - K 线/分时/资金流：东方财富 push2his（完整成交额/换手）→ 腾讯 newfqkline
 //! - 全市场快照/板块/涨停池/龙虎榜/F10/新闻/公告/研报：东方财富公开接口
-//! 每个能力单独组成降级链并带 60s 熔断与健康状态记录。
+//! 每个能力单独组成降级链并带熔断与健康状态记录。
 
 pub mod cache;
 pub mod eastmoney;
@@ -144,7 +144,7 @@ pub trait MarketDataProvider: Send + Sync {
     }
 }
 
-/// 单能力降级链：按顺序尝试，失败记录熔断（60 秒内跳过）与健康状态。
+/// 单能力降级链：按顺序尝试，失败后 8 秒内跳过该源，并记录健康状态。
 pub struct ProviderChain {
     capability: &'static str,
     providers: Vec<Box<dyn MarketDataProvider>>,
@@ -192,15 +192,22 @@ impl ProviderChain {
         out
     }
 
-    pub fn call<T>(&self, mut f: impl FnMut(&dyn MarketDataProvider) -> Result<T, String>) -> Result<T, String> {
+    pub fn call<T>(&self, f: impl FnMut(&dyn MarketDataProvider) -> Result<T, String>) -> Result<T, String> {
+        self.call_with_clock(f, crate::util::now_ts)
+    }
+
+    fn call_with_clock<T>(
+        &self,
+        mut f: impl FnMut(&dyn MarketDataProvider) -> Result<T, String>,
+        now_ts: impl Fn() -> i64,
+    ) -> Result<T, String> {
         let mut errors = Vec::new();
-        let now = crate::util::now_ts();
         for p in &self.providers {
             let name = p.name();
             {
                 let failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some((ts, _)) = failures.get(name) {
-                    if now - *ts < 8 {
+                    if now_ts() - *ts < 8 {
                         errors.push(format!("{name}: 熔断跳过"));
                         continue;
                     }
@@ -234,7 +241,7 @@ impl ProviderChain {
                     let ms = start.elapsed().as_millis() as u64;
                     {
                         let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
-                        failures.insert(name, (now, e.clone()));
+                        failures.insert(name, (now_ts(), e.clone()));
                     }
                     {
                         let mut st = self.status.lock().unwrap_or_else(|e| e.into_inner());
@@ -256,6 +263,31 @@ impl ProviderChain {
         }
         Err(errors.join(" | "))
     }
+}
+
+#[test]
+fn cooldown_starts_when_provider_fails() {
+    let chain = ProviderChain::new("kline", vec![
+        Box::new(eastmoney::EastmoneyProvider::new(None)),
+        Box::new(tencent::TencentProvider::new(None)),
+    ]);
+    let primary = chain.names()[0];
+    let time = std::cell::Cell::new(0);
+    let now = || time.get();
+    let result = chain.call_with_clock(|p| {
+        if p.name() == primary {
+            time.set(10);
+            Err("timeout".into())
+        } else {
+            Ok(p.name())
+        }
+    }, now);
+    let fallback = result.unwrap();
+    assert_ne!(fallback, primary);
+    let select = |p: &dyn MarketDataProvider| Ok(p.name());
+    assert_eq!(chain.call_with_clock(select, now).unwrap(), fallback);
+    time.set(18);
+    assert_eq!(chain.call_with_clock(select, now).unwrap(), primary);
 }
 
 /// 按能力分链的 DataHub：上层只依赖此结构，不感知具体源。

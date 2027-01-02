@@ -58,16 +58,9 @@ impl EastmoneyProvider {
     }
 
     fn pushhis_json(&self, path_and_query: &str) -> Result<Value, String> {
-        let hosts = ["https://push2his.eastmoney.com", "https://push2his.eastmoney.com"];
-        let mut last_err = String::new();
-        for host in hosts {
-            let url = format!("{host}{path_and_query}");
-            match self.client.get_json(&url, Some(QUOTE_REFERER)) {
-                Ok(v) => return Ok(v),
-                Err(e) => last_err = format!("{host}: {e}"),
-            }
-        }
-        Err(last_err)
+        let host = "https://push2his.eastmoney.com";
+        self.client.get_json(&format!("{host}{path_and_query}"), Some(QUOTE_REFERER))
+            .map_err(|e| format!("{host}: {e}"))
     }
 
     /// datacenter（HSF10）通用查询。
