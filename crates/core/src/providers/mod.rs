@@ -96,17 +96,16 @@ pub trait MarketDataProvider: Send + Sync {
             Some(sym) => {
                 let mut out = Vec::new();
                 match self.stock_news(sym) {
-                    Ok(v) => out.extend(v),
-                    Err(e) => {
+                    Ok(v) => {
+                        out.extend(v);
                         if let Ok(a) = self.announcements(Some(sym)) {
                             out.extend(a);
-                        } else {
-                            return Err(e);
                         }
                     }
-                }
-                if let Ok(a) = self.announcements(Some(sym)) {
-                    out.extend(a);
+                    Err(e) => match self.announcements(Some(sym)) {
+                        Ok(a) => out.extend(a),
+                        Err(_) => return Err(e),
+                    },
                 }
                 if out.is_empty() {
                     Err(format!("{} 无个股新闻/公告", self.name()))
@@ -304,5 +303,89 @@ impl DataHub {
             out.extend(chain.statuses());
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct StubNews {
+        stock_result: Result<Vec<NewsItem>, String>,
+        ann_result: Result<Vec<NewsItem>, String>,
+        stock_calls: AtomicUsize,
+        ann_calls: AtomicUsize,
+    }
+
+    impl StubNews {
+        fn new(stock_result: Result<Vec<NewsItem>, String>, ann_result: Result<Vec<NewsItem>, String>) -> Self {
+            Self {
+                stock_result,
+                ann_result,
+                stock_calls: AtomicUsize::new(0),
+                ann_calls: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl MarketDataProvider for StubNews {
+        fn name(&self) -> &'static str {
+            "stub"
+        }
+
+        fn stock_news(&self, _symbol: &str) -> Result<Vec<NewsItem>, String> {
+            self.stock_calls.fetch_add(1, Ordering::SeqCst);
+            self.stock_result.clone()
+        }
+
+        fn announcements(&self, _symbol: Option<&str>) -> Result<Vec<NewsItem>, String> {
+            self.ann_calls.fetch_add(1, Ordering::SeqCst);
+            self.ann_result.clone()
+        }
+    }
+
+    fn news_item(title: &str) -> NewsItem {
+        NewsItem { title: title.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn default_news_requests_announcements_once_when_stock_news_fails() {
+        let p = StubNews::new(Err("stock failed".into()), Ok(vec![news_item("公告A")]));
+        let items = p.news(Some("600519")).unwrap();
+        assert_eq!(p.stock_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(p.ann_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "公告A");
+    }
+
+    #[test]
+    fn default_news_preserves_normal_and_failure_behavior() {
+        let ok = StubNews::new(Ok(vec![news_item("新闻A")]), Ok(vec![news_item("公告A")]));
+        let items = ok.news(Some("600519")).unwrap();
+        assert_eq!(ok.stock_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(ok.ann_calls.load(Ordering::SeqCst), 1);
+        let titles: Vec<&str> = items.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, vec!["新闻A", "公告A"]);
+
+        let stock_only = StubNews::new(Ok(vec![news_item("新闻A")]), Err("ann failed".into()));
+        let items = stock_only.news(Some("600519")).unwrap();
+        assert_eq!(stock_only.stock_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(stock_only.ann_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "新闻A");
+
+        let both_err = StubNews::new(Err("stock failed".into()), Err("ann failed".into()));
+        assert_eq!(both_err.news(Some("600519")).unwrap_err(), "stock failed");
+        assert_eq!(both_err.stock_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(both_err.ann_calls.load(Ordering::SeqCst), 1);
+
+        let empty_ann = StubNews::new(Err("stock failed".into()), Ok(Vec::new()));
+        assert_eq!(empty_ann.news(Some("600519")).unwrap_err(), "stub 无个股新闻/公告");
+        assert_eq!(empty_ann.ann_calls.load(Ordering::SeqCst), 1);
+
+        let empty_stock = StubNews::new(Ok(Vec::new()), Err("ann failed".into()));
+        assert_eq!(empty_stock.news(Some("600519")).unwrap_err(), "stub 无个股新闻/公告");
+        assert_eq!(empty_stock.ann_calls.load(Ordering::SeqCst), 1);
     }
 }

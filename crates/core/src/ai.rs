@@ -187,6 +187,14 @@ pub fn chat(svc: &MarketService, settings: &Settings, history: &[ChatTurn]) -> R
 }
 
 // ---------------------------------------------------------------- 问财 / NL 选股
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct NlScreenPlan {
     #[serde(default)]
@@ -225,9 +233,9 @@ pub struct NlScreenPlan {
     pub min_profit_yoy: Option<f64>,
     #[serde(default)]
     pub max_output: Option<usize>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub keywords: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub explanation: String,
 }
 
@@ -468,5 +476,30 @@ mod tests {
         assert!(prompt.contains("累计收益 12.50%"), "{prompt}");
         assert!(prompt.contains("最大回撤 -15.00%"), "{prompt}");
         assert!(prompt.contains("压力测试 组合收益 -12.50% 回撤 -18.25%"), "{prompt}");
+    }
+
+    #[test]
+    fn nl_screen_plan_accepts_missing_null_and_values() {
+        let missing: NlScreenPlan = serde_json::from_str("{}").unwrap();
+        assert!(missing.keywords.is_empty());
+        assert_eq!(missing.explanation, "");
+        let nulls: NlScreenPlan =
+            serde_json::from_str(r#"{"keywords":null,"explanation":null}"#).unwrap();
+        assert!(nulls.keywords.is_empty());
+        assert_eq!(nulls.explanation, "");
+        let full: NlScreenPlan = serde_json::from_str(
+            r#"{"keywords":["半导体","AI"],"explanation":"市盈率低于20"}"#,
+        )
+        .unwrap();
+        assert_eq!(full.keywords, vec!["半导体", "AI"]);
+        assert_eq!(full.explanation, "市盈率低于20");
+    }
+
+    #[test]
+    fn nl_screen_plan_rejects_wrong_field_types() {
+        assert!(serde_json::from_str::<NlScreenPlan>(r#"{"keywords":"半导体"}"#).is_err());
+        assert!(serde_json::from_str::<NlScreenPlan>(r#"{"keywords":[123]}"#).is_err());
+        assert!(serde_json::from_str::<NlScreenPlan>(r#"{"explanation":123}"#).is_err());
+        assert!(serde_json::from_str::<NlScreenPlan>(r#"{"min_price":"10"}"#).is_err());
     }
 }

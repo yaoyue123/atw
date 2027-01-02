@@ -390,11 +390,13 @@ pub fn enrich_from_bars(s: &mut StockSnapshot, bars: &[Bar]) {
         s.change_5d = (last / bars[n - 6].close - 1.0) * 100.0;
     }
     // 20 日高低点取前 20 根（不含当日），用于判断突破/回撤位置。
-    let prior = &bars[n - 21..n - 1];
-    s.high_20d = prior.iter().map(|b| b.high).fold(0.0_f64, f64::max);
-    s.low_20d = prior.iter().map(|b| b.low).filter(|x| *x > 0.0).fold(f64::INFINITY, f64::min);
-    if !s.low_20d.is_finite() {
-        s.low_20d = 0.0;
+    if n > 20 {
+        let prior = &bars[n - 21..n - 1];
+        s.high_20d = prior.iter().map(|b| b.high).fold(0.0_f64, f64::max);
+        s.low_20d = prior.iter().map(|b| b.low).filter(|x| *x > 0.0).fold(f64::INFINITY, f64::min);
+        if !s.low_20d.is_finite() {
+            s.low_20d = 0.0;
+        }
     }
     if s.volume_ratio <= 0.0 {
         s.volume_ratio = ind.volume_ratio5;
@@ -749,5 +751,30 @@ mod tests {
         for w in picks.windows(2) {
             assert!(w[0].final_score >= w[1].final_score);
         }
+    }
+
+    #[test]
+    fn enrich_from_bars_handles_exactly_20_bars() {
+        let bars = crate::indicators::tests::sample_bars(20);
+        let mut s = StockSnapshot::default();
+        enrich_from_bars(&mut s, &bars);
+        assert!(s.ma5.is_finite() && s.ma5 > 0.0);
+        assert!(s.ma10.is_finite() && s.ma20.is_finite());
+        assert!(s.rsi14.is_finite());
+        assert_eq!(s.high_20d, 0.0);
+        assert_eq!(s.low_20d, 0.0);
+    }
+
+    #[test]
+    fn enrich_from_bars_uses_twenty_prior_bars_for_extremes() {
+        let mut bars = crate::indicators::tests::sample_bars(21);
+        bars[0].high = 200.0;
+        bars[19].low = 80.0;
+        bars[20].high = 220.0;
+        bars[20].low = 70.0;
+        let mut s = StockSnapshot::default();
+        enrich_from_bars(&mut s, &bars);
+        assert_eq!(s.high_20d, 200.0);
+        assert_eq!(s.low_20d, 80.0);
     }
 }

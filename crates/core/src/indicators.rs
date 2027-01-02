@@ -430,7 +430,12 @@ pub fn compute_snapshot(bars: &[Bar]) -> IndicatorSnapshot {
     let vw = rolling_vwap(bars, 20);
     let (st, stu) = supertrend(bars, 10, 3.0);
     let sm = smi(bars, 14, 3);
-    let vol5: f64 = bars.iter().rev().take(5).map(|b| b.volume).sum::<f64>() / 5.0;
+    let n = bars.len();
+    let vol5: f64 = if n > 5 {
+        bars[n - 6..n - 1].iter().map(|b| b.volume).sum::<f64>() / 5.0
+    } else {
+        0.0
+    };
     let last_vol = bars.last().map(|b| b.volume).unwrap_or(0.0);
     snap.ma5 = last_valid(&m5);
     snap.ma10 = last_valid(&m10);
@@ -804,5 +809,26 @@ pub mod tests {
         assert!(r[30] > 90.0);
         let (_, _, hist) = macd(&closes);
         assert!(hist[50] > 0.0);
+    }
+
+    #[test]
+    fn snapshot_volume_ratio_uses_prior_five_days() {
+        let mut bars = sample_bars(6);
+        for b in &mut bars[..5] {
+            b.volume = 100.0;
+        }
+        bars[5].volume = 200.0;
+        let snap = compute_snapshot(&bars);
+        let (_, _, _, _, extras_vr) = snapshot_extras(&bars);
+        assert!((snap.volume_ratio5 - 2.0).abs() < 1e-9, "ratio = {}", snap.volume_ratio5);
+        assert!((snap.volume_ratio5 - extras_vr).abs() < 1e-9);
+        let short = compute_snapshot(&sample_bars(5));
+        assert_eq!(short.volume_ratio5, 1.0);
+
+        let mut rolling = sample_bars(7);
+        for (bar, volume) in rolling.iter_mut().zip([900.0, 80.0, 90.0, 100.0, 110.0, 120.0, 150.0]) {
+            bar.volume = volume;
+        }
+        assert!((compute_snapshot(&rolling).volume_ratio5 - 1.5).abs() < 1e-9);
     }
 }

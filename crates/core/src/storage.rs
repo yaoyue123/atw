@@ -300,10 +300,12 @@ pub fn import_trades_csv(text: &str) -> Result<Vec<TradeRecord>, String> {
         let t = s.trim();
         let digits: String = t.chars().filter(|c| c.is_ascii_digit()).collect();
         if t.len() >= 10 && t.as_bytes()[4] == b'-' && t.as_bytes()[7] == b'-' {
-            return Some(t[..10].to_string());
+            let Some(head) = t.get(..10) else { return None };
+            return Some(head.to_string());
         }
         if t.len() >= 10 && t.as_bytes()[4] == b'/' && t.as_bytes()[7] == b'/' {
-            return Some(t[..10].replace('/', "-"));
+            let Some(head) = t.get(..10) else { return None };
+            return Some(head.replace('/', "-"));
         }
         if digits.len() >= 8 {
             let d = &digits[..8];
@@ -406,6 +408,17 @@ mod tests {
         let eng = "date,code,name,side,price,qty,fee\n20261229,300750,宁德时代,buy,250.5,100,5\n";
         assert_eq!(import_trades_csv(eng).unwrap().len(), 1);
         assert!(import_trades_csv("not a csv").is_err());
+    }
+
+    #[test]
+    fn imports_broker_csv_rejects_non_ascii_invalid_date() {
+        let bad_only = "成交日期,证券代码,证券名称,操作,成交价格,成交数量,手续费\n2026-12-中文,600519,贵州茅台,证券买入,1535.00,100,5.00\n";
+        assert!(import_trades_csv(bad_only).is_err());
+        assert!(import_trades_csv(&bad_only.replace('-', "/")).is_err());
+        let mixed = "成交日期,证券代码,证券名称,操作,成交价格,成交数量,手续费\n2026-12-中文,600519,贵州茅台,证券买入,1535.00,100,5.00\n2026-12-29,000001,平安银行,证券卖出,12.10,200,4.8\n";
+        let rows = import_trades_csv(mixed).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].symbol, "000001");
     }
     use super::*;
 

@@ -188,7 +188,7 @@ pub fn analyze(
     if port_var > 1e-16 {
         for i in 0..syms.len() {
             let ma = mean(&aligned[i]);
-            let cov = aligned[i].iter().zip(port.iter()).map(|(a, b)| (a - ma) * (b - avg)).sum::<f64>() / (n as f64);
+            let cov = aligned[i].iter().zip(port.iter()).map(|(a, b)| (a - ma) * (b - avg)).sum::<f64>() / (n as f64 - 1.0);
             let rc = weights[i] * cov / port_var * 100.0;
             m.risk_contributions.push((syms[i].clone(), rc));
         }
@@ -383,6 +383,23 @@ mod tests {
         assert_eq!(m.risk_contributions.len(), 2);
         assert_eq!(m.industry_exposure.len(), 2);
         assert!(m.gaps.is_empty());
+    }
+
+    #[test]
+    fn risk_contributions_sum_to_100_for_non_degenerate_portfolio() {
+        let holdings = vec![
+            Holding { symbol: "A".into(), name: "A".into(), qty: 600.0, avg_cost: 100.0, price: 100.0, market_value: 60_000.0, weight: 60.0, ..Default::default() },
+            Holding { symbol: "B".into(), name: "B".into(), qty: 400.0, avg_cost: 100.0, price: 100.0, market_value: 40_000.0, weight: 40.0, ..Default::default() },
+        ];
+        let mut rets = HashMap::new();
+        let a: Vec<f64> = (0..60).map(|i| ((i as f64) * 0.17).sin() * 0.02 + 0.001).collect();
+        let b: Vec<f64> = (0..60).map(|i| ((i as f64) * 0.11 + 0.7).cos() * 0.01 - 0.0005).collect();
+        rets.insert("A".to_string(), a);
+        rets.insert("B".to_string(), b);
+        let m = analyze(&holdings, 0.0, &rets, &[], &|_| String::new());
+        assert_eq!(m.risk_contributions.len(), 2);
+        let sum: f64 = m.risk_contributions.iter().map(|(_, v)| v).sum();
+        assert!((sum - 100.0).abs() < 1e-6, "risk contribution sum = {sum}");
     }
 
     #[test]
