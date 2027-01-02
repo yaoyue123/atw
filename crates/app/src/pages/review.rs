@@ -163,7 +163,7 @@ impl VernierApp {
                 if !self.review.playbook_stats.is_empty() {
                     let mut pbs = div().flex().flex_row().gap(px(6.)).flex_wrap().w_full();
                     for (name, n, a, g) in &self.review.playbook_stats {
-                        pbs = pbs.child(stat(t, name, format!("{} 笔", n), Some(format!("平均 {:+.2}% · 最大浮盈 {:.2}%", a, g)), None));
+                        pbs = pbs.child(stat(t, name, format!("{} 笔", n), Some(format!("平均最大浮盈 {:+.2}% · 平均最大回撤 {:+.2}%", a, g)), None));
                     }
                     root = root.child(card(t).child(section_header(t, "玩法统计", None)).child(pbs));
                 }

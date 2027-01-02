@@ -39,7 +39,7 @@ impl VernierApp {
         for (i, it) in self.signal.items.iter().enumerate() {
             let sym = it.symbol.clone();
             if let Some(e) = &it.error {
-                let cells = vec![Cell::w(format!("{} {}", it.symbol, it.name), 122.), Cell::flex(format!("数据获取失败：{}", e)), Cell::w("—", 68.), Cell::w("—", 62.), Cell::w("—", 54.), Cell::w("—", 54.), Cell::w("—", 46.), Cell::w("—", 0.)];
+                let cells = vec![Cell::w(format!("{} {}", it.symbol, it.name), 122.), Cell::w("—", 68.), Cell::w("—", 62.), Cell::w("—", 54.), Cell::w("—", 54.), Cell::w("—", 46.), Cell::flex(format!("数据获取失败：{}", e))];
                 rows = rows.child(table_row(t, &cells, i % 2 == 1));
             } else {
                 let sig = &it.signal;
